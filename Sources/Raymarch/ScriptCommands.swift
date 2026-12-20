@@ -110,27 +110,37 @@ final class ScriptCommands {
         var error: String?
     }
 
-    private func showItems(_ id: String, _ script: ScriptCommand, query: String) {
+    /// A list of the script's items. `page` is set for a page an item opened: the script runs once with
+    /// it as the query, typing filters the rows, and the close key runs `back` (the list it came from).
+    private func showItems(_ id: String, _ script: ScriptCommand, query: String, page: Page? = nil, back: (() -> Void)? = nil) {
         let state = Search()
-        let live = script.output == .search
+        let live = script.output == .search && page == nil
         let icon = symbol(id, script)
-        host.show(PanelMode(name: state.mode, placeholder: script.argument ?? script.name, search: { [unowned self] text in
-            let input = live ? text.trimmingCharacters(in: .whitespacesAndNewlines) : ""
+        // Comes back here, with the same text typed, from a page opened from this list.
+        let reopen: (String) -> () -> Void = { [unowned self] typed in
+            { self.showItems(id, script, query: typed, page: page, back: back) }
+        }
+        let openPage: (String, String, String) -> Void = { [unowned self] target, title, typed in
+            showItems(id, script, query: "", page: Page(query: target, title: title), back: reopen(typed))
+        }
+        host.show(PanelMode(name: state.mode, placeholder: page?.title ?? script.argument ?? script.name, search: { [unowned self] text in
+            let input = page?.query ?? (live ? text.trimmingCharacters(in: .whitespacesAndNewlines) : "")
             if state.query != input {
                 state.query = input
                 state.error = nil
                 state.rows = nil
-                if state.task == nil { loadItems(state, id, script) }
+                if state.task == nil { loadItems(state, id, script, live: live) }
             }
             if live && input.isEmpty { return .empty }
             if let error = state.error {
                 return PanelResults([PanelItem(title: error, symbol: "exclamationmark.triangle", keepsOpen: true) {}])
             }
             guard var rows = state.rows else {
-                return PanelResults([PanelItem(title: "Running \(script.name)…", keepsOpen: true, busy: true) {}])
+                return PanelResults([PanelItem(title: page.map { "Opening \($0.title)…" } ?? "Running \(script.name)…",
+                                               keepsOpen: true, busy: true) {}])
             }
             if !live && !text.isEmpty {
-                rows = Fuzzy.rank(text, rows, limit: .max, name: { $0.title + " " + ($0.url?.absoluteString ?? "") })
+                rows = Fuzzy.rank(text, rows, limit: .max, name: { $0.title + " " + ($0.detail ?? "") + " " + ($0.url?.absoluteString ?? "") })
             }
             if rows.isEmpty {
                 return PanelResults([PanelItem(title: "No matches", keepsOpen: true) {}])
@@ -140,32 +150,62 @@ final class ScriptCommands {
                 let actions = row.actions ?? []
                 let primary = actions.first
                 let url = primary?.url ?? (primary == nil ? row.url : nil)
-                let launch = primary?.title ?? (url == nil ? "Copy" : "Open")
+                let opens = primary?.open ?? (primary == nil ? row.open : nil)
+                let launch = primary?.title ?? (opens != nil ? "Open" : url == nil ? "Copy" : "Open")
                 let label = row.label ?? url.map { SavedLinks.name($0.absoluteString) } ?? launch
-                let extra = actions.dropFirst().map { action in
-                    PanelAction(title: action.title, shortcut: nil) {
-                        if let url = action.url { NSWorkspace.shared.open(url) }
-                        else if let text = action.copy { Self.copy(text) }
-                    }
+                let perform: (ScriptItem.Action) -> Void = { action in
+                    if let url = action.url { NSWorkspace.shared.open(url) }
+                    else if let text = action.copy { Self.copy(text) }
+                    else if let argv = action.run { Self.launch(argv) }
+                    else if let target = action.open { openPage(target, action.title, text) }
                 }
+                let extra = actions.dropFirst().map { action in
+                    PanelAction(title: action.title, shortcut: nil) { perform(action) }
+                }
+                // Pages and programs keep the launcher open; links and copies close it as before.
+                let stays = opens != nil || primary?.run != nil
                 return PanelItem(title: row.title, symbol: row.symbol ?? icon, kind: ItemKind(label: label, standalone: true),
-                                 restoresFocus: url == nil, detail: {
-                    PanelDetail(id: row.title + (row.detail ?? ""), preview: .text(row.detail ?? row.title), wrapsWords: true)
+                                 keepsOpen: stays, restoresFocus: url == nil, detail: {
+                    let info = (row.info ?? []).map { (label: $0.label, value: $0.value, iconPath: String?.none) }
+                    let id = row.title + (row.detail ?? "") + (row.preview ?? "") + (row.image ?? "")
+                    if let image = row.imageURL {
+                        return PanelDetail(id: id, preview: .image(image), wrapsWords: true, information: info)
+                    }
+                    return PanelDetail(id: id, preview: .text(row.preview ?? row.detail ?? row.title), wrapsWords: true, information: info)
                 }, launchTitle: launch, extraActions: extra) {
-                    if let url { NSWorkspace.shared.open(url) }
-                    else { Self.copy(primary?.copy ?? row.title) }
+                    if let primary { perform(primary) }
+                    else if let opens { openPage(opens, row.title, text) }
+                    else if let url { NSWorkspace.shared.open(url) }
+                    else { Self.copy(row.title) }
                 }
             }
-        }, onClose: host.backToRoot, showsDetail: live, staysOpen: live, onLeave: {
+        }, onClose: back ?? host.backToRoot, showsDetail: live || page != nil, staysOpen: live || page != nil, onLeave: {
             state.task?.cancel()
         }), query)
     }
 
-    private func loadItems(_ state: Search, _ id: String, _ script: ScriptCommand) {
+    struct Page {
+        let query: String
+        let title: String
+    }
+
+    /// Runs a program from an item's action, without a shell, and forgets it.
+    private static func launch(_ argv: [String]) {
+        guard let program = argv.first, program.hasPrefix("/") else { return }
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: program)
+        process.arguments = Array(argv.dropFirst())
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        try? process.run()
+    }
+
+    private func loadItems(_ state: Search, _ id: String, _ script: ScriptCommand, live: Bool) {
         state.task = Task { [weak self] in
             defer { state.task = nil }
             while let input = state.query, !Task.isCancelled {
-                if script.output == .search {
+                if live {
                     if input.isEmpty { state.rows = nil; return }
                     try? await Task.sleep(nanoseconds: 150_000_000)
                     guard input == state.query else { continue }

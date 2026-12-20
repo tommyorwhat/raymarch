@@ -85,7 +85,9 @@ public struct ScriptCommand: Equatable, Sendable {
     }
 }
 
-/// A structured result either opens a web link or copies its title.
+/// A structured result opens a web link, copies text, runs a program, or opens a page of its own.
+/// `preview`, `image` and `info` fill the detail pane beside the list. `open` makes Enter show a page:
+/// the same command runs again with `open` as its query, and the close key comes back to this list.
 public struct ScriptItem: Decodable, Sendable {
     public let title: String
     public let label: String?
@@ -94,11 +96,33 @@ public struct ScriptItem: Decodable, Sendable {
 
     public let symbol: String?
     public let actions: [Action]?
+    /// Text for the detail pane, when it should differ from the one-line `detail`.
+    public let preview: String?
+    /// An image file for the detail pane (PNG, JPEG, PDF, TIFF…), shown above `info`.
+    public let image: String?
+    /// Label and value rows under "Information" in the detail pane.
+    public let info: [Info]?
+    /// A page to open with Enter: the command's query for it.
+    public let open: String?
+
+    public struct Info: Decodable, Sendable {
+        public let label: String
+        public let value: String
+    }
 
     public struct Action: Decodable, Sendable {
         public let title: String
         public let url: URL?
         public let copy: String?
+        /// A program and its arguments, run without a shell; its output is ignored.
+        public let run: [String]?
+        /// A page to open: the command's query for it, as for an item's `open`.
+        public let open: String?
+    }
+
+    public var imageURL: URL? {
+        guard let image, image.hasPrefix("/") else { return nil }
+        return URL(fileURLWithPath: image)
     }
 
     public static func decode(_ text: String) throws -> [ScriptItem] {
@@ -106,13 +130,22 @@ public struct ScriptItem: Decodable, Sendable {
         for item in items {
             guard !item.title.isEmpty else { throw ConfigError("Missing item title") }
             for action in item.actions ?? [] {
-                guard !action.title.isEmpty, (action.url == nil) != (action.copy == nil) else {
-                    throw ConfigError("Expected an action title and one URL or copy value")
+                let kinds = [action.url != nil, action.copy != nil, action.run != nil, action.open != nil].filter { $0 }.count
+                guard !action.title.isEmpty, kinds == 1 else {
+                    throw ConfigError("Expected an action title and one of url, copy, run or open")
+                }
+                if let run = action.run {
+                    guard let program = run.first, program.hasPrefix("/") else {
+                        throw ConfigError("An action's run must start with a program's full path, in \(item.title)")
+                    }
                 }
             }
             for url in [item.url].compactMap({ $0 }) + (item.actions ?? []).compactMap(\.url) {
                 guard let scheme = url.scheme?.lowercased(), ["https", "http"].contains(scheme),
                       url.host?.isEmpty == false else { throw ConfigError("Invalid web address for \(item.title)") }
+            }
+            if let image = item.image, !image.hasPrefix("/") {
+                throw ConfigError("An item's image must be a full file path, in \(item.title)")
             }
         }
         return items

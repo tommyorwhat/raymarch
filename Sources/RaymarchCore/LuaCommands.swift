@@ -114,19 +114,32 @@ public struct LuaCommands: Sendable {
                 return string.format("\\u%04x", string.byte(c))
             end) .. '"'
         end
+        local function list(t)
+            local out = {}
+            for i, v in ipairs(t) do out[i] = quote(v) end
+            return "[" .. table.concat(out, ",") .. "]"
+        end
         local rows = {}
         for i, item in ipairs(result) do
             local fields = {}
-            for _, key in ipairs({"title", "label", "detail", "url", "symbol"}) do
+            for _, key in ipairs({"title", "label", "detail", "url", "symbol", "preview", "image", "open"}) do
                 if item[key] then fields[#fields+1] = quote(key) .. ":" .. quote(item[key]) end
+            end
+            if item.info then
+                local info = {}
+                for j, row in ipairs(item.info) do
+                    info[j] = '{"label":' .. quote(row.label or row[1]) .. ',"value":' .. quote(row.value or row[2]) .. "}"
+                end
+                fields[#fields+1] = '"info":[' .. table.concat(info, ",") .. "]"
             end
             if item.actions then
                 local actions = {}
                 for j, action in ipairs(item.actions) do
                     local parts = {}
-                    for _, key in ipairs({"title", "url", "copy"}) do
+                    for _, key in ipairs({"title", "url", "copy", "open"}) do
                         if action[key] then parts[#parts+1] = quote(key) .. ":" .. quote(action[key]) end
                     end
+                    if action.run then parts[#parts+1] = '"run":' .. list(action.run) end
                     actions[j] = "{" .. table.concat(parts, ",") .. "}"
                 end
                 fields[#fields+1] = '"actions":[' .. table.concat(actions, ",") .. "]"

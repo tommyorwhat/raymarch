@@ -1,3 +1,4 @@
+#if canImport(VaultKit)
 import AppKit
 import RaymarchCore
 import VaultKit
@@ -1078,3 +1079,4 @@ private final class AllowList: @unchecked Sendable {
     func set(_ new: Set<String>) { lock.withLock { addresses = new } }
     func contains(_ address: String) -> Bool { lock.withLock { addresses.contains(address) } }
 }
+#endif

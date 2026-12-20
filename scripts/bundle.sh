@@ -14,7 +14,7 @@ OUT=${1:-.build}
 APP="$OUT/Raymarch.app"
 BUNDLE_ID=${BUNDLE_ID:-dev.raymarch.Raymarch}
 
-[ -f Vault/Package.swift ] && [ -f Vendor/Lua/onelua.c ] || git submodule update --init
+[ -f Vendor/Lua/onelua.c ] || git submodule update --init Vendor/Lua
 swift build -c release --product raymarch
 BIN="$(swift build -c release --show-bin-path)/raymarch"
 
