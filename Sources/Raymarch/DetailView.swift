@@ -35,6 +35,7 @@ final class DetailView: FlippedView {
         text.cell?.truncatesLastVisibleLine = true
         image.imageScaling = .scaleProportionallyDown
         image.imageAlignment = .alignCenter
+        image.animates = true   // an animated GIF plays (see showImage)
         heading.font = text.font
         heading.textColor = NSColor(a.dimmed)
         terminal.font = NSFont.monospacedSystemFont(ofSize: (a.fontSize * 0.7).rounded(), weight: .regular)
@@ -167,6 +168,16 @@ final class DetailView: FlippedView {
         if let hit = Self.previews.object(forKey: key) { image.image = hit; return }
         image.image = nil
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // An animation (an animated GIF, e.g. a kanji's stroke order) is shown whole so it plays;
+            // a thumbnail would keep only its first frame.
+            if decrypt == nil, let source = CGImageSourceCreateWithURL(url as CFURL, nil), CGImageSourceGetCount(source) > 1 {
+                DispatchQueue.main.async { [weak self] in
+                    guard let made = NSImage(contentsOf: url) else { return }
+                    DetailView.previews.setObject(made, forKey: key)
+                    if let self, self.shown == id { self.image.image = made }
+                }
+                return
+            }
             guard let (pixels, size) = DetailView.preview(url, decrypt: decrypt, fitting: area, scale: scale) else { return }
             DispatchQueue.main.async { [weak self] in
                 let made = NSImage(cgImage: pixels, size: size)
