@@ -6,6 +6,8 @@ extension LauncherPanel {
 
     func handle(_ event: NSEvent) -> NSEvent? {
         guard isKeyWindow else { return event }
+        // While an input method composes, its keys (return, arrows, escape, space) are its own.
+        if (firstResponder as? NSTextView)?.hasMarkedText() == true { return event }
         let combo = KeyCombo(keyCode: event.keyCode, modifiers: Modifiers(event.modifierFlags))
         let k = config.keybinds
         if selected < results.count,

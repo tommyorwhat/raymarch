@@ -25,6 +25,22 @@ final class MenuRow: FlippedView {
     let shortcut = KeycapsView()
 }
 
+/// The search field's editor. AppKit sends no change notice while an input method composes (Japanese kana
+/// before they are converted), so this one reports it: the search follows what is on screen.
+final class SearchEditor: NSTextView {
+    var onCompose: () -> Void = {}
+
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        onCompose()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        onCompose()
+    }
+}
+
 final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
     var mode = PanelMode(name: "", placeholder: "", search: { _ in .empty })
 
@@ -67,7 +83,11 @@ final class LauncherPanel: NSPanel, NSTextFieldDelegate, NSWindowDelegate {
     private lazy var searchEditor: NSTextView = {
         // A single line needs no TextKit 2 viewport fragments. Use the field's line
         // height without extra leading so the glyphs stay aligned when focus changes.
-        let editor = NSTextView(usingTextLayoutManager: false)
+        let editor = SearchEditor(usingTextLayoutManager: false)
+        editor.onCompose = { [weak self] in
+            guard let self, self.isVisible, self.inputText != self.query else { return }
+            self.requery()
+        }
         editor.layoutManager?.usesFontLeading = false
         editor.isFieldEditor = true
         editor.isAutomaticTextCompletionEnabled = false

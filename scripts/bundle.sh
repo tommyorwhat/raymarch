@@ -100,6 +100,11 @@ EOF
 IDENTITY=${SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk 'NR==1 && $2 ~ /^[0-9A-F]+$/ {print $2}')}
 case "${IDENTITY:-self}" in
   self) self_signed; IDENTITY="$SELF_NAME"
+        # codesign finds an identity only in the keychain search list: add ours while signing, then restore the list.
+        LISTED=$(security list-keychains -d user | tr -d '"')
+        restore_keychains() { echo "$LISTED" | sed 's/^ *//' | tr '\n' '\0' | xargs -0 security list-keychains -d user -s; }
+        trap restore_keychains EXIT
+        { echo "$LISTED" | sed 's/^ *//' | grep -vxF "$KEYCHAIN"; echo "$KEYCHAIN"; } | tr '\n' '\0' | xargs -0 security list-keychains -d user -s
         set -- --keychain "$KEYCHAIN" ;;
   -)    echo "bundle: signing ad hoc (permissions reset on every install)" >&2
         set -- ;;
@@ -108,4 +113,13 @@ esac
 for target in "$APP/Contents/Helpers/lua" "$APP"; do
   codesign --force --options runtime --sign "$IDENTITY" "$@" "$target"
 done
+# The hardened runtime refuses the microphone without this entitlement, and does not ask.
+ENT=$(mktemp)
+cat > "$ENT" <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>com.apple.security.device.audio-input</key><true/></dict></plist>
+EOF
+codesign --force --options runtime --entitlements "$ENT" --sign "$IDENTITY" "$@" "$APP"
+rm -f "$ENT"
 echo "$APP"
